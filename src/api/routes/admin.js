@@ -6,6 +6,11 @@ import { startBroadcast, sendTest } from '../../services/broadcast.js';
 import { config } from '../../config.js';
 import { Lottery, BankAccount, Order, Ticket, User, Broadcast } from '../../models/index.js';
 
+// "registered" = finished the sign-up (shared their own phone number)
+const REGISTERED = { phone: { $exists: true, $nin: [null, ''] } };
+const NOT_REGISTERED = { $or: [{ phone: { $exists: false } }, { phone: null }, { phone: '' }] };
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
 const isId = (s) => /^[a-f\d]{24}$/i.test(String(s));
 
 export default async function adminRoutes(app) {
@@ -18,6 +23,7 @@ export default async function adminRoutes(app) {
     ticketsTaken: await Ticket.countDocuments({ status: 'TAKEN' }),
     activeLotteries: await Lottery.countDocuments({ status: 'ACTIVE' }),
     users: await User.countDocuments(),
+    registered: await User.countDocuments(REGISTERED),
   }));
 
   // ---------- orders ----------
@@ -205,5 +211,60 @@ export default async function adminRoutes(app) {
       await deleteUpload(photoUrl);
       throw e;
     }
+  });
+
+  // ---------- users ----------
+  // filter: registered (default) | started (pressed START but did not finish) | all
+  app.get('/users', async (req) => {
+    const filter = ['registered', 'started', 'all'].includes(req.query.filter) ? req.query.filter : 'registered';
+    const q = String(req.query.q || '').trim().slice(0, 40);
+    const skip = Math.max(0, parseInt(req.query.skip, 10) || 0);
+    const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
+
+    const parts = [];
+    if (filter === 'registered') parts.push(REGISTERED);
+    if (filter === 'started') parts.push(NOT_REGISTERED);
+    if (q) {
+      const re = new RegExp(escapeRe(q), 'i');
+      const or = [{ firstName: re }, { username: re }, { phone: re }];
+      if (/^\d{1,15}$/.test(q)) or.push({ telegramId: Number(q) });
+      parts.push({ $or: or });
+    }
+    const where = parts.length ? { $and: parts } : {};
+
+    const [all, registered, matched, rows] = await Promise.all([
+      User.countDocuments(),
+      User.countDocuments(REGISTERED),
+      User.countDocuments(where),
+      User.find(where).sort({ createdAt: -1 }).skip(skip).limit(limit).lean(),
+    ]);
+
+    const ids = rows.map((u) => u.telegramId);
+    const [orderRows, ticketRows] = await Promise.all([
+      Order.aggregate([{ $match: { user: { $in: ids } } }, { $group: { _id: '$user', n: { $sum: 1 } } }]),
+      Ticket.aggregate([
+        { $match: { user: { $in: ids }, status: 'TAKEN' } },
+        { $group: { _id: '$user', n: { $sum: 1 } } },
+      ]),
+    ]);
+    const orders = new Map(orderRows.map((r) => [r._id, r.n]));
+    const tickets = new Map(ticketRows.map((r) => [r._id, r.n]));
+
+    return {
+      totals: { all, registered, started: all - registered },
+      matched,
+      users: rows.map((u) => ({
+        id: u.telegramId,
+        firstName: u.firstName || '',
+        username: u.username || '',
+        phone: u.phone || '',
+        language: u.language || '',
+        registered: !!u.phone,
+        isAdmin: u.role === 'ADMIN' || config.adminIds.includes(u.telegramId),
+        joinedAt: u.createdAt,
+        orders: orders.get(u.telegramId) || 0,
+        tickets: tickets.get(u.telegramId) || 0,
+      })),
+    };
   });
 }
