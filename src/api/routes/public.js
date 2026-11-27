@@ -118,7 +118,7 @@ export default async function publicRoutes(app) {
         senderAccount,
         receiptUrl,
       });
-            // tell the admins (does not block or break the customer's order if it fails)
+      // tell the admins (does not block or break the customer's order if it fails)
       notifyAdminsNewOrder({ order, lottery, numbers, user: req.user }).catch((e) =>
         console.warn('Admin notification failed:', e.message)
       );

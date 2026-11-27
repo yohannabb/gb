@@ -1,8 +1,7 @@
 import path from 'node:path';
 import { Bot, InlineKeyboard, InputFile, Keyboard } from 'grammy';
-// import { Bot, InlineKeyboard, Keyboard } from 'grammy';
 import { config } from '../config.js';
-// import { User } from '../models/index.js';
+import { User, BankAccount } from '../models/index.js';
 import { LANGS, languageScreen, tr } from '../i18n.js';
 
 export let bot = null;
@@ -111,7 +110,7 @@ export async function sendTelegram(telegramId, text) {
     console.warn('Could not message', telegramId, e.message);
   }
 }
-import { User, BankAccount } from '../models/index.js';
+
 // Tells every admin about a new order (receipt photo + details + button to open the admin panel)
 export async function notifyAdminsNewOrder({ order, lottery, numbers, user }) {
   if (!bot || !config.adminIds.length) return;

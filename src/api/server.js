@@ -12,7 +12,11 @@ import { ApiError } from '../services/orders.js';
 export async function buildServer() {
   const app = Fastify({ logger: { level: 'warn' }, bodyLimit: 1024 * 1024 });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, {
+    origin: config.frontendOrigins.length ? config.frontendOrigins : true,
+    methods: ['GET', 'HEAD', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+    maxAge: 86400,
+  });
   await app.register(multipart, {
     limits: { fileSize: config.maxReceiptBytes, files: 1 },
   });
@@ -54,7 +58,7 @@ export async function buildServer() {
       reply.code(404).send({ error: 'not_found' });
     });
   } else {
-    console.log('frontend/dist not found - run "npm run build" at the project root to serve the app from here.');
+    console.log('(frontend is not served from this server - it is hosted separately, or run "npm run build" at the project root)');
   }
   return app;
 }
