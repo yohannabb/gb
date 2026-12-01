@@ -106,7 +106,43 @@ export default async function adminRoutes(app) {
     if (!isId(req.params.id)) throw new ApiError(404, 'not_found');
     const lottery = await Lottery.findById(req.params.id);
     if (!lottery) throw new ApiError(404, 'not_found');
-    const { featured, status } = req.body || {};
+    const body = req.body || {};
+
+    const editsDetails = ['title', 'carName', 'carColor', 'ticketPrice', 'totalTickets', 'endsAt'].some(
+      (k) => body[k] !== undefined
+    );
+    if (editsDetails) {
+      if (lottery.status === 'DRAWN') throw new ApiError(409, 'lottery_drawn');
+
+      for (const k of ['title', 'carName', 'carColor']) {
+        if (body[k] === undefined) continue;
+        const v = String(body[k]).trim();
+        if (!v || v.length > 80) throw new ApiError(400, 'missing_fields');
+        lottery[k] = v;
+      }
+      if (body.ticketPrice !== undefined) {
+        const price = Number(body.ticketPrice);
+        if (!Number.isFinite(price) || price < 1) throw new ApiError(400, 'bad_price');
+        lottery.ticketPrice = price; // only new orders use the new price; old orders keep their total
+      }
+      if (body.totalTickets !== undefined) {
+        const n = Number(body.totalTickets);
+        if (!Number.isInteger(n) || n < 1 || n > config.maxTickets) throw new ApiError(400, 'tickets_1_to_4000');
+        // never cut off a number that is already sold or waiting for approval
+        const top = await Ticket.findOne({ lottery: lottery._id }).sort({ number: -1 }).select('number');
+        if (top && n < top.number) throw new ApiError(409, 'tickets_below_sold', { min: top.number });
+        lottery.totalTickets = n;
+      }
+      if (body.endsAt !== undefined) {
+        const d = new Date(body.endsAt);
+        if (Number.isNaN(d.getTime())) throw new ApiError(400, 'bad_end_date');
+        // a new end date must be in the future (an unchanged date may stay as it is)
+        if (d.getTime() !== lottery.endsAt.getTime() && d <= new Date()) throw new ApiError(400, 'bad_end_date');
+        lottery.endsAt = d;
+      }
+    }
+
+    const { featured, status } = body;
     if (typeof featured === 'boolean') lottery.featured = featured;
     if (status === 'ACTIVE' || status === 'CLOSED') {
       if (lottery.status !== 'DRAWN') lottery.status = status;
