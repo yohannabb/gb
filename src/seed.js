@@ -13,7 +13,7 @@ if (!(await M.BankAccount.countDocuments())) {
   await M.BankAccount.insertMany(
     [
       ['Tele Birr', '0999972486'],
-      ['Commercial Bank of Ethiopia', '1000804500573'],
+      ['Commercial Bank of Ethiopia', '1000820026938'],
       ['BOA', '269980524'],
       ['Awash Bank', '000000000000'], // <- change in the admin panel
     ].map(([bankName, accountNumber], i) => ({
