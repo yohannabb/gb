@@ -183,6 +183,8 @@ export default async function adminRoutes(app) {
     const { bankName, accountName, accountNumber } = req.body || {};
     if (![bankName, accountName, accountNumber].every((s) => typeof s === 'string' && s.trim()))
       throw new ApiError(400, 'missing_fields');
+    if (bankName.trim().length > 80 || accountName.trim().length > 80 || accountNumber.trim().length > 40)
+      throw new ApiError(400, 'missing_fields');
     const count = await BankAccount.countDocuments();
     const b = await BankAccount.create({
       bankName: bankName.trim(),
@@ -197,11 +199,14 @@ export default async function adminRoutes(app) {
     if (!isId(req.params.id)) throw new ApiError(404, 'not_found');
     const b = await BankAccount.findById(req.params.id);
     if (!b) throw new ApiError(404, 'not_found');
-    const { active, bankName, accountName, accountNumber } = req.body || {};
-    if (typeof active === 'boolean') b.active = active;
-    if (typeof bankName === 'string' && bankName.trim()) b.bankName = bankName.trim();
-    if (typeof accountName === 'string' && accountName.trim()) b.accountName = accountName.trim();
-    if (typeof accountNumber === 'string' && accountNumber.trim()) b.accountNumber = accountNumber.trim();
+    const body = req.body || {};
+    if (typeof body.active === 'boolean') b.active = body.active;
+    for (const [key, max] of [['bankName', 80], ['accountName', 80], ['accountNumber', 40]]) {
+      if (body[key] === undefined) continue;
+      const v = String(body[key]).trim();
+      if (!v || v.length > max) throw new ApiError(400, 'missing_fields');
+      b[key] = v;
+    }
     await b.save();
     return { ok: true };
   });
