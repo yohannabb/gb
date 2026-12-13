@@ -59,6 +59,9 @@ const orderSchema = new Schema(
     },
     rejectReason: String,
     reviewedAt: Date,
+    // copies of the Telegram notification sent to admins (so they can be updated after a decision)
+    adminText: String,
+    adminMsgs: [{ _id: false, chat: Number, msg: Number, photo: Boolean }],
   },
   { timestamps: true }
 );

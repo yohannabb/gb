@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import mongoose from 'mongoose';
 import { Order, Ticket, Lottery, Notification, User } from '../models/index.js';
-import { sendTelegram } from '../bot/index.js';
+import { sendTelegram, updateAdminCopies } from '../bot/index.js';
 import { tr } from '../i18n.js';
 import { deleteUpload } from '../api/files.js';
 
@@ -83,7 +83,7 @@ async function notify(order, build) {
   await sendTelegram(order.user, `${title}\n\n${body}`);
 }
 
-export async function approveOrder(orderId) {
+export async function approveOrder(orderId, by = 'admin panel') {
   const order = await Order.findOneAndUpdate(
     { _id: orderId, status: 'PENDING' },
     { status: 'APPROVED', reviewedAt: new Date() },
@@ -95,10 +95,11 @@ export async function approveOrder(orderId) {
     .map((t) => t.number)
     .sort((a, b) => a - b);
   await notify(order, (x) => ({ title: x.approvedTitle, body: x.approvedBody(order.code, fmtNumbers(nums)) }));
+  await updateAdminCopies(order, 'approved', by).catch(() => {});
   return order;
 }
 
-export async function rejectOrder(orderId, reason) {
+export async function rejectOrder(orderId, reason, by = 'admin panel') {
   const order = await Order.findOneAndUpdate(
     { _id: orderId, status: 'PENDING' },
     { status: 'REJECTED', reviewedAt: new Date(), rejectReason: reason || undefined },
@@ -107,6 +108,7 @@ export async function rejectOrder(orderId, reason) {
   if (!order) throw new ApiError(409, 'order_not_pending');
   await Ticket.deleteMany({ order: order._id }); // numbers become free again
   await notify(order, (x) => ({ title: x.rejectedTitle, body: x.rejectedBody(order.code, reason) }));
+  await updateAdminCopies(order, 'rejected', by, reason).catch(() => {});
   return order;
 }
 

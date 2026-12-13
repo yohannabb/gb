@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { Bot, InlineKeyboard, InputFile, Keyboard } from 'grammy';
 import { config } from '../config.js';
-import { User, BankAccount } from '../models/index.js';
+import { User, BankAccount, Order } from '../models/index.js';
+import { isAdminId } from '../api/auth.js';
 import { LANGS, languageScreen, tr } from '../i18n.js';
 
 export let bot = null;
@@ -97,6 +98,8 @@ export function createBot() {
     await sendAppScreen(ctx, lang, { withConfirm: true });
   });
 
+  registerOrderButtons(bot);
+
   bot.catch((err) => console.error('Bot error:', err.message));
   return bot;
 }
@@ -130,20 +133,124 @@ export async function notifyAdminsNewOrder({ order, lottery, numbers, user }) {
   lines.push('', '⏳ Waiting for your approval.');
   const caption = lines.join('\n');
 
-  const kb = new InlineKeyboard();
-  if (config.webAppUrl.startsWith('https://')) kb.webApp('🛠 Open admin panel', `${config.webAppUrl}/admin`);
-  const extra = kb.inline_keyboard.length ? { reply_markup: kb } : {};
-
+  const extra = { reply_markup: orderKeyboard(String(order._id)) };
+  const copies = [];
   const file = path.join(config.uploadDir, order.receiptUrl.replace('/uploads/', ''));
   for (const adminId of new Set(config.adminIds)) {
     try {
-      await bot.api.sendPhoto(adminId, new InputFile(file), { caption, ...extra });
+      const m = await bot.api.sendPhoto(adminId, new InputFile(file), { caption, ...extra });
+      copies.push({ chat: adminId, msg: m.message_id, photo: true });
     } catch {
       try {
-        await bot.api.sendMessage(adminId, caption, extra); // if the photo could not be sent
+        const m = await bot.api.sendMessage(adminId, caption, extra); // if the photo could not be sent
+        copies.push({ chat: adminId, msg: m.message_id, photo: false });
       } catch (e) {
         console.warn('Could not notify admin', adminId, e.message);
       }
     }
   }
+  if (copies.length) await Order.updateOne({ _id: order._id }, { adminText: caption, adminMsgs: copies });
+}
+
+// ---------- Approve / Reject buttons under the notification ----------
+const REASONS = [
+  ['p', '💸 Payment not received'],
+  ['a', '🔢 Wrong amount'],
+  ['u', '🖼 Receipt unclear'],
+  ['n', 'No reason'],
+];
+const REASON_TEXT = { p: 'Payment not received', a: 'Wrong amount', u: 'Receipt unclear', n: '' };
+
+// callback data is short: ord:<action>:<orderId>[:<reason>]   (Telegram allows 64 bytes)
+function orderKeyboard(id, mode = 'main') {
+  const kb = new InlineKeyboard();
+  if (mode === 'confirm') {
+    kb.text('✅ Yes, approve', `ord:ay:${id}`).text('↩ Back', `ord:bk:${id}`);
+  } else if (mode === 'reasons') {
+    for (const [code, label] of REASONS) kb.text(label, `ord:rr:${id}:${code}`).row();
+    kb.text('↩ Back', `ord:bk:${id}`);
+  } else {
+    kb.text('✅ Approve', `ord:ap:${id}`).text('❌ Reject', `ord:rj:${id}`).row();
+    if (config.webAppUrl.startsWith('https://')) kb.webApp('🛠 Open admin panel', `${config.webAppUrl}/admin`);
+  }
+  return kb;
+}
+
+// After a decision (from a button OR from the admin panel) every admin's copy shows the result
+export async function updateAdminCopies(order, kind, by, reason) {
+  if (!bot || !order.adminMsgs?.length || !order.adminText) return;
+  let when = '';
+  try {
+    when = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Africa/Addis_Ababa', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+    }).format(new Date());
+  } catch {}
+  const line =
+    kind === 'approved'
+      ? `✅ APPROVED by ${by}${when ? ' · ' + when : ''}`
+      : `❌ REJECTED by ${by}${reason ? ' · Reason: ' + reason : ''}${when ? ' · ' + when : ''}`;
+  const text = `${order.adminText.replace('⏳ Waiting for your approval.', '').trimEnd()}\n\n${line}`;
+
+  const kb = new InlineKeyboard();
+  if (config.webAppUrl.startsWith('https://')) kb.webApp('🛠 Open admin panel', `${config.webAppUrl}/admin`);
+  for (const m of order.adminMsgs) {
+    try {
+      if (m.photo) await bot.api.editMessageCaption(m.chat, m.msg, { caption: text, reply_markup: kb });
+      else await bot.api.editMessageText(m.chat, m.msg, text, { reply_markup: kb });
+    } catch (e) {
+      if (!/not modified/i.test(e.message)) console.warn('Could not update admin message', m.chat, e.message);
+    }
+  }
+}
+
+function registerOrderButtons(b) {
+  b.callbackQuery(/^ord:(ap|ay|rj|rr|bk):([a-f\d]{24})(?::([paun]))?$/, async (ctx) => {
+    const [, action, id, code] = ctx.match;
+    const alert = (text) => ctx.answerCallbackQuery({ text, show_alert: true });
+    try {
+      const admin = await User.findOne({ telegramId: ctx.from.id });
+      if (!isAdminId(ctx.from.id, admin)) return await alert('Only admins can do this.');
+
+      const order = await Order.findById(id);
+      if (!order) return await alert('Order not found.');
+      if (order.status !== 'PENDING') {
+        // someone already decided (another admin, or the admin panel): show the result here too
+        await alert(`This order is already ${order.status.toLowerCase()}.`);
+        await updateAdminCopies(order, order.status === 'APPROVED' ? 'approved' : 'rejected', 'another admin', order.rejectReason);
+        return;
+      }
+
+      const by = ctx.from.username ? `@${ctx.from.username}` : ctx.from.first_name;
+      if (action === 'ap') {
+        await ctx.editMessageReplyMarkup({ reply_markup: orderKeyboard(id, 'confirm') });
+        return await ctx.answerCallbackQuery({ text: 'Tap "Yes, approve" to confirm.' });
+      }
+      if (action === 'rj') {
+        await ctx.editMessageReplyMarkup({ reply_markup: orderKeyboard(id, 'reasons') });
+        return await ctx.answerCallbackQuery({ text: 'Choose a reason.' });
+      }
+      if (action === 'bk') {
+        await ctx.editMessageReplyMarkup({ reply_markup: orderKeyboard(id) });
+        return await ctx.answerCallbackQuery();
+      }
+
+      const { approveOrder, rejectOrder } = await import('../services/orders.js'); // loaded here to avoid a circular import
+      if (action === 'ay') {
+        await approveOrder(id, by);
+        return await ctx.answerCallbackQuery({ text: '✅ Approved. The buyer was notified.' });
+      }
+      if (action === 'rr') {
+        await rejectOrder(id, REASON_TEXT[code ?? 'n'], by);
+        return await ctx.answerCallbackQuery({ text: '❌ Rejected. The numbers are free again.' });
+      }
+    } catch (e) {
+      console.warn('Order button failed:', e.message);
+      await ctx
+        .answerCallbackQuery({
+          text: e.code === 'order_not_pending' ? 'Already handled.' : 'Something went wrong. Use the admin panel.',
+          show_alert: true,
+        })
+        .catch(() => {});
+    }
+  });
 }
