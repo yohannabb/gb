@@ -4,7 +4,8 @@ import { readMultipart, saveImage, deleteUpload } from '../files.js';
 import { withStats, publicBank } from '../../services/serialize.js';
 import { createOrder, preCheckNumbers, ApiError } from '../../services/orders.js';
 import { notifyAdminsNewOrder } from '../../bot/index.js';
-import { Lottery, BankAccount, Order, Ticket, Notification } from '../../models/index.js';
+import { normalizePhone } from '../../services/phone.js';
+import { Lottery, BankAccount, Order, Ticket, Notification, User } from '../../models/index.js';
 
 const activeFilter = () => ({ status: 'ACTIVE', endsAt: { $gt: new Date() } });
 
@@ -22,6 +23,7 @@ export default async function publicRoutes(app) {
       language: u.language || 'en',
       phone: u.phone,
       isAdmin: req.isAdmin,
+      phoneVerified: u.phoneVerified !== false,
       botUsername: config.botUsername,
       unread,
     };
@@ -92,7 +94,16 @@ export default async function publicRoutes(app) {
 
     const fullName = String(fields.fullName || '').trim();
     if (fullName.length < 2 || fullName.length > 80) throw new ApiError(400, 'bad_name');
-    if (!req.user.phone) throw new ApiError(400, 'no_phone');
+    // A number shared with the bot is verified and is used as it is.
+    // Otherwise the customer must type one; it is then saved as their registered number.
+    const hasVerified = !!req.user.phone && req.user.phoneVerified !== false;
+    let phone = req.user.phone;
+    const phoneVerified = hasVerified;
+    if (!hasVerified) {
+      phone = normalizePhone(fields.phone) || req.user.phone || null; // typed now, or typed before
+      if (!phone) throw new ApiError(400, 'phone_required');
+      if (config.onlyEthiopia && !phone.startsWith('+251')) throw new ApiError(400, 'phone_not_ethiopian');
+    }
     if (!file) throw new ApiError(400, 'receipt_required');
 
     let bankId = null;
@@ -114,10 +125,13 @@ export default async function publicRoutes(app) {
         lottery,
         numbers,
         fullName,
+        phone,
+        phoneVerified,
         bankId,
         senderAccount,
         receiptUrl,
       });
+      if (!phoneVerified) await User.updateOne({ telegramId: req.user.telegramId }, { phone, phoneVerified: false });
       // tell the admins (does not block or break the customer's order if it fails)
       notifyAdminsNewOrder({ order, lottery, numbers, user: req.user }).catch((e) =>
         console.warn('Admin notification failed:', e.message)

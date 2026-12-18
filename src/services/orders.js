@@ -30,7 +30,7 @@ async function takenAmong(lotteryId, numbers) {
 
 // Creates a PENDING order and HOLDS the numbers.
 // The unique index (lottery + number) guarantees only the first order gets a number.
-export async function createOrder({ user, lottery, numbers, fullName, bankId, senderAccount, receiptUrl }) {
+export async function createOrder({ user, lottery, numbers, fullName, phone, phoneVerified, bankId, senderAccount, receiptUrl }) {
   const orderId = new mongoose.Types.ObjectId();
   const order = new Order({
     _id: orderId,
@@ -38,7 +38,8 @@ export async function createOrder({ user, lottery, numbers, fullName, bankId, se
     user: user.telegramId,
     lottery: lottery._id,
     fullName,
-    phone: user.phone,
+    phone,
+    phoneVerified,
     bankAccount: bankId || null,
     senderAccount: senderAccount || undefined,
     receiptUrl,

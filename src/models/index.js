@@ -8,6 +8,7 @@ const userSchema = new Schema(
     username: String,
     language: { type: String, enum: ['om', 'am', 'en'] },
     phone: String, // verified, the user's own number only
+    phoneVerified: Boolean, // false = typed at checkout (not shared through Telegram). Missing/true = verified
     role: { type: String, enum: ['USER', 'ADMIN'], default: 'USER' },
     referredBy: { type: Number, index: true },
   },
@@ -47,6 +48,7 @@ const orderSchema = new Schema(
     lottery: { type: Schema.Types.ObjectId, ref: 'Lottery', required: true },
     fullName: { type: String, required: true },
     phone: { type: String, required: true },
+    phoneVerified: { type: Boolean, default: true }, // false = typed by the customer
     bankAccount: { type: Schema.Types.ObjectId, ref: 'BankAccount', default: null },
     senderAccount: String,
     receiptUrl: { type: String, required: true },

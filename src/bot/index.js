@@ -79,8 +79,8 @@ export function createBot() {
 
   bot.on('message:contact', async (ctx) => {
     const user = await User.findOne({ telegramId: ctx.from.id });
-    if (!user?.language) return sendLanguageScreen(ctx);
-    const lang = user.language;
+    if (!user) return sendLanguageScreen(ctx);
+    const lang = user.language || 'en'; // a number shared from inside the app can come before a language was chosen
     const contact = ctx.message.contact;
 
     // must be the sender's OWN number
@@ -94,6 +94,7 @@ export function createBot() {
       return sendPhonePrompt(ctx, lang);
     }
     user.phone = phone;
+    user.phoneVerified = true; // shared by Telegram itself, so it is the person's own number
     await user.save();
     await sendAppScreen(ctx, lang, { withConfirm: true });
   });
@@ -123,7 +124,7 @@ export async function notifyAdminsNewOrder({ order, lottery, numbers, user }) {
   const lines = [
     `🛒 New order #${order.code}`,
     `🚘 ${lottery.title} (${lottery.carName})`,
-    `👤 ${order.fullName} · ${order.phone}`,
+    `👤 ${order.fullName} · ${order.phone}${order.phoneVerified === false ? ' ⚠️ NOT verified (typed by the customer)' : ''}`,
     `🆔 Telegram: ${who}`,
     `🎟 Numbers: ${numbers.map((n) => String(n).padStart(4, '0')).join(', ')}`,
     `💰 Total: ${order.total.toLocaleString('en-US')} Birr`,
